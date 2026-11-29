@@ -31,9 +31,7 @@
             {{ profileLoading ? "资料同步中" : "旅行灵感家" }}
           </span>
         </div>
-        <div v-if="profileError" class="profile-note">
-          个人资料暂时无法加载，已显示本地信息。
-        </div>
+        <div v-if="profileError" class="profile-note"></div>
       </section>
 
       <section class="overview-grid" aria-label="账户概览">
@@ -44,7 +42,7 @@
             <span class="overview-mark">WALLET</span>
           </div>
           <strong>{{ balanceText }}</strong>
-          <p>{{ hasBalance ? "账户可用余额" : "余额数据等待后端接口接入" }}</p>
+          <p>{{ hasBalance ? "账户可用余额" : "" }}</p>
         </article>
         <article class="overview-card token-card">
           <div class="overview-top">
@@ -60,7 +58,7 @@
             {{
               tokenLimit
                 ? `已使用 ${usagePercent}% / ${formatCount(tokenLimit)}`
-                : "计费明细等待后端接口接入"
+                : ""
             }}
           </p>
         </article>
@@ -150,7 +148,7 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { getProfile } from "../api/user";
+// import { getProfile } from "../api/user";
 import {
   deletePlanningRecord,
   readPlanningHistory,
@@ -281,22 +279,22 @@ function removePlan(id) {
   plans.value = deletePlanningRecord(id);
 }
 
-async function loadProfile() {
-  profileLoading.value = true;
-  try {
-    const result = await getProfile();
-    profile.value = result?.user || result?.profile || result || {};
-  } catch (error) {
-    profileError.value = true;
-    console.error("读取个人资料失败", error);
-  } finally {
-    profileLoading.value = false;
-  }
-}
+// async function loadProfile() {
+//   profileLoading.value = true;
+//   try {
+//     const result = await getProfile();
+//     profile.value = result?.user || result?.profile || result || {};
+//   } catch (error) {
+//     profileError.value = true;
+//     console.error("读取个人资料失败", error);
+//   } finally {
+//     profileLoading.value = false;
+//   }
+// }
 
 onMounted(() => {
   plans.value = readPlanningHistory();
-  loadProfile();
+  // loadProfile();
 });
 </script>
 

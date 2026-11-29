@@ -3,13 +3,16 @@ import { useUserStore } from "../stores/user";
 
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || "/api";
 
-export async function uploadChatFile(file, { username, description } = {}) {
+export async function uploadChatFile(
+  file,
+  { username, description, signal } = {},
+) {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("username", username || "林同学");
   if (description) formData.append("description", description);
 
-  const result = await http.post("/uploadfile", formData);
+  const result = await http.post("/uploadfile", formData, { signal });
   if (!result?.filename) {
     throw new ApiError("上传成功，但服务端没有返回文件名", "UPLOAD_RESPONSE_INVALID");
   }

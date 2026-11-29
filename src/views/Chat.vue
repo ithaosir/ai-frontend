@@ -5,46 +5,63 @@
         <span class="brand-mark"><span></span><span></span><span></span></span>
         <span class="brand-name">旅程<span>AI</span></span>
       </a>
-      <!-- <button class="new-chat-button" type="button" @click="startNewChat">
+      <button class="new-chat-button" type="button" @click="startNewChat">
         <span class="plus-icon">＋</span>
         <span>开启新对话</span>
-        <span class="shortcut">⌘ K</span>
-      </button> -->
-      <!-- <div class="history-section">
+      </button>
+      <div class="history-section">
         <div class="section-label">最近对话</div>
         <div class="history-list">
-          <button
+          <div
             v-for="(item, index) in historyItems"
-            :key="item.title"
-            class="history-item"
-            :class="{ 'history-item--active': activeHistory === index }"
-            type="button"
-            @click="openHistory(item, index)"
+            :key="item.id"
+            class="history-entry"
           >
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M4.5 4.5h11v8h-6l-3.5 3v-3h-1.5z" />
-            </svg>
-            <span>{{ item.title }}</span>
-          </button>
+            <button
+              class="history-item"
+              :class="{ 'history-item--active': activeHistory === index }"
+              type="button"
+              @click="openHistory(item)"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M4.5 4.5h11v8h-6l-3.5 3v-3h-1.5z" />
+              </svg>
+              <span>{{ item.title }}</span>
+            </button>
+            <button
+              class="history-delete-button"
+              type="button"
+              :aria-label="`删除对话：${item.title}`"
+              title="删除对话"
+              @click.stop="removeHistoryItem(item)"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M4 6h12M8 6V4h4v2m2 0-.7 10H6.7L6 6m3 3v4m2-4v4" />
+              </svg>
+            </button>
+          </div>
+          <p v-if="!historyItems.length" class="history-empty">
+            还没有对话记录
+          </p>
         </div>
-      </div> -->
-      <!-- <div class="sidebar-bottom">
-        <div class="upgrade-card">
+      </div>
+      <div class="sidebar-bottom">
+        <!-- <div class="upgrade-card">
           <div class="upgrade-sparkle">✦</div>
           <div>
             <strong>让灵感自由生长</strong>
             <p>探索 AI 的更多可能</p>
           </div>
           <span class="upgrade-arrow">↗</span>
-        </div>
+        </div> -->
         <button class="profile-button" type="button">
-          <span class="avatar avatar--profile">林</span>
+          <span class="avatar avatar--profile">严</span>
           <span class="profile-copy"
-            ><strong>林同学</strong><small>免费账户</small></span
+            ><strong>严同学</strong><small>免费账户</small></span
           >
           <span class="profile-more">···</span>
         </button>
-      </div> -->
+      </div>
     </aside>
 
     <main class="chat-main">
@@ -72,7 +89,7 @@
             "
             :disabled="!messages.length"
           >
-            <span>分享对话</span>
+            <!-- <span>分享对话</span> -->
           </button>
           <button
             class="more-button"
@@ -195,7 +212,7 @@
               </div>
             </div>
             <div v-if="message.role === 'user'" class="avatar user-avatar">
-              林
+              严
             </div>
           </article>
         </div>
@@ -204,6 +221,7 @@
       <footer class="composer-area">
         <div class="composer">
           <textarea
+            ref="composerInput"
             v-model="draft"
             rows="1"
             aria-label="发送消息"
@@ -271,6 +289,19 @@
             <div class="composer-submit">
               <span class="enter-hint">Enter 发送 · Shift + Enter 换行</span>
               <button
+                v-if="isThinking"
+                class="stop-button"
+                type="button"
+                aria-label="停止生成"
+                title="停止生成"
+                @click="stopGeneration"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <rect x="6.5" y="6.5" width="7" height="7" rx="1.5" />
+                </svg>
+              </button>
+              <button
+                v-else
                 class="send-button"
                 :class="{ 'send-button--ready': canSend }"
                 type="button"
@@ -297,8 +328,14 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { showToast } from "vant";
+import { showConfirmDialog, showToast } from "vant";
 import { sendChatStream, uploadChatFile } from "../api/chat";
+import {
+  createChatConversationId,
+  deleteChatConversation,
+  readChatHistory,
+  saveChatConversation,
+} from "../utils/chatHistory";
 const router = useRouter();
 const promptIdeas = [
   {
@@ -327,12 +364,7 @@ const promptIdeas = [
   },
 ];
 
-const historyItems = ref([
-  { title: "周末去杭州怎么玩？" },
-  { title: "一份高效的晨间计划" },
-  { title: "给猫咪取几个可爱的名字" },
-  { title: "解释一下什么是复利" },
-]);
+const historyItems = ref(readChatHistory());
 const messages = ref([]);
 const draft = ref("");
 const isThinking = ref(false);
@@ -340,11 +372,15 @@ const isDeepThinkingMode = ref(false);
 const activeHistory = ref(-1);
 const conversationTitle = ref("新的对话");
 const messageList = ref(null);
+const composerInput = ref(null);
 const fileInput = ref(null);
 const attachments = ref([]);
 const isUploadingAttachment = ref(false);
+const activeConversationId = ref(createChatConversationId());
 let requestVersion = 0;
 let activeRequestController = null;
+let uploadVersion = 0;
+let activeUploadController = null;
 
 const canSend = computed(
   () =>
@@ -354,33 +390,137 @@ const canSend = computed(
 );
 
 function startNewChat() {
+  if (!persistCurrentConversation()) return;
+
   requestVersion += 1;
   activeRequestController?.abort();
   activeRequestController = null;
+  uploadVersion += 1;
+  activeUploadController?.abort();
+  activeUploadController = null;
   messages.value = [];
   attachments.value = [];
   draft.value = "";
   isThinking.value = false;
+  isUploadingAttachment.value = false;
   activeHistory.value = -1;
   conversationTitle.value = "新的对话";
+  activeConversationId.value = createChatConversationId();
+  if (fileInput.value) fileInput.value.value = "";
+  nextTick(() => composerInput.value?.focus());
 }
 
-function openHistory(item, index) {
+function openHistory(item) {
+  if (!persistCurrentConversation()) return;
+
   requestVersion += 1;
   activeRequestController?.abort();
   activeRequestController = null;
+  uploadVersion += 1;
+  activeUploadController?.abort();
+  activeUploadController = null;
   isThinking.value = false;
+  isUploadingAttachment.value = false;
   attachments.value = [];
-  activeHistory.value = index;
-  conversationTitle.value = item.title;
-  messages.value = [
-    { role: "user", content: item.title },
-    {
-      role: "assistant",
-      content:
-        "当然可以！我来帮你把思路整理清楚，也会尽量用简单、实用的方式说明。你可以告诉我更多细节，我会继续为你完善。",
-    },
-  ];
+  draft.value = "";
+  if (fileInput.value) fileInput.value.value = "";
+  const selectedItem =
+    historyItems.value.find((conversation) => conversation.id === item.id) ||
+    item;
+  activeHistory.value = historyItems.value.findIndex(
+    (conversation) => conversation.id === selectedItem.id,
+  );
+  conversationTitle.value = selectedItem.title;
+  activeConversationId.value = selectedItem.id;
+  messages.value = Array.isArray(selectedItem.messages)
+    ? selectedItem.messages.map((message) => ({ ...message }))
+    : [];
+}
+
+async function removeHistoryItem(item) {
+  try {
+    await showConfirmDialog({
+      title: "删除对话",
+      message: `确定删除「${item.title}」吗？删除后无法恢复。`,
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      confirmButtonColor: "#e56b6b",
+    });
+  } catch {
+    return;
+  }
+
+  try {
+    historyItems.value = deleteChatConversation(item.id);
+  } catch (error) {
+    console.error("删除聊天历史失败", error);
+    showToast("删除失败，请稍后重试");
+    return;
+  }
+
+  if (activeConversationId.value === item.id) {
+    requestVersion += 1;
+    activeRequestController?.abort();
+    activeRequestController = null;
+    uploadVersion += 1;
+    activeUploadController?.abort();
+    activeUploadController = null;
+    messages.value = [];
+    attachments.value = [];
+    draft.value = "";
+    isThinking.value = false;
+    isUploadingAttachment.value = false;
+    activeHistory.value = -1;
+    conversationTitle.value = "新的对话";
+    activeConversationId.value = createChatConversationId();
+    if (fileInput.value) fileInput.value.value = "";
+  } else {
+    activeHistory.value = historyItems.value.findIndex(
+      (conversation) => conversation.id === activeConversationId.value,
+    );
+  }
+
+  showToast("对话已删除");
+}
+
+function persistCurrentConversation() {
+  const savedMessages = messages.value
+    .filter((message) => message.content?.trim() || message.attachments?.length)
+    .map(({ role, content, attachments: messageAttachments }) => ({
+      role,
+      content,
+      ...(messageAttachments?.length
+        ? { attachments: messageAttachments }
+        : {}),
+    }));
+
+  if (!savedMessages.length) return true;
+
+  const firstUserMessage = savedMessages.find(
+    (message) => message.role === "user",
+  );
+  const conversation = {
+    id: activeConversationId.value,
+    title: firstUserMessage?.content?.slice(0, 40) || "新的对话",
+    messages: savedMessages,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    historyItems.value = saveChatConversation(conversation);
+    conversationTitle.value = conversation.title;
+    activeHistory.value = 0;
+    return true;
+  } catch (error) {
+    console.error("保存聊天历史失败", error);
+    showToast("无法保存对话记录，请检查浏览器存储空间");
+    return false;
+  }
+}
+
+function stopGeneration() {
+  if (!isThinking.value || !activeRequestController) return;
+  activeRequestController.abort();
 }
 
 async function sendMessage(text = draft.value) {
@@ -488,17 +628,22 @@ async function sendMessage(text = draft.value) {
     ) {
       messages.value.splice(assistantIndex, 1);
       showToast("模型未返回有效回答");
+      persistCurrentConversation();
+    } else if (currentRequestVersion === requestVersion) {
+      persistCurrentConversation();
     }
   } catch (error) {
     if (currentRequestVersion === requestVersion) {
-      console.error("发送消息失败", error);
+      const wasAborted = error.name === "AbortError";
+      if (!wasAborted) console.error("发送消息失败", error);
       pendingCharacters.length = 0;
-      if (error.name !== "AbortError" && error.code !== 401) {
+      if (!wasAborted && error.code !== 401) {
         showToast(error.message || "发送消息失败，请稍后重试");
       }
       if (!messages.value[assistantIndex]?.content) {
         messages.value.splice(assistantIndex, 1);
       }
+      persistCurrentConversation();
     }
   } finally {
     if (currentRequestVersion === requestVersion) {
@@ -527,16 +672,34 @@ async function onFileChange(event) {
   const file = event.target.files?.[0];
   if (!file) return;
 
+  const currentUploadVersion = ++uploadVersion;
+  const controller = new AbortController();
+  activeUploadController = controller;
   isUploadingAttachment.value = true;
   try {
-    const uploadedFile = await uploadChatFile(file, { username: "林同学" });
+    const uploadedFile = await uploadChatFile(file, {
+      username: "严同学",
+      signal: controller.signal,
+    });
+    if (currentUploadVersion !== uploadVersion) return;
     attachments.value.push(uploadedFile);
     showToast("文件上传成功");
   } catch (error) {
+    if (
+      currentUploadVersion !== uploadVersion ||
+      error.name === "CanceledError" ||
+      error.name === "AbortError" ||
+      error.code === "ERR_CANCELED"
+    ) {
+      return;
+    }
     console.error("文件上传失败", error);
     showToast(error.message || "文件上传失败，请稍后重试");
   } finally {
-    isUploadingAttachment.value = false;
+    if (currentUploadVersion === uploadVersion) {
+      activeUploadController = null;
+      isUploadingAttachment.value = false;
+    }
     event.target.value = "";
   }
 }
@@ -571,9 +734,12 @@ function onGlobalKeydown(event) {
 
 onMounted(() => window.addEventListener("keydown", onGlobalKeydown));
 onUnmounted(() => {
+  persistCurrentConversation();
   window.removeEventListener("keydown", onGlobalKeydown);
   requestVersion += 1;
   activeRequestController?.abort();
+  uploadVersion += 1;
+  activeUploadController?.abort();
 });
 </script>
 
@@ -714,8 +880,21 @@ button {
   flex-direction: column;
   gap: 3px;
 }
+.history-entry {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+.history-empty {
+  margin: 4px 9px;
+  color: #a2a8b2;
+  font-size: 11px;
+}
 .history-item {
   display: flex;
+  min-width: 0;
+  flex: 1;
   height: 37px;
   align-items: center;
   gap: 9px;
@@ -752,6 +931,32 @@ button {
 }
 .history-item--active svg {
   stroke: #738dd0;
+}
+.history-delete-button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  place-items: center;
+  color: #a5acb6;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+}
+.history-delete-button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.3;
+}
+.history-delete-button:hover,
+.history-delete-button:focus-visible {
+  color: #d65f5f;
+  background: #fff0ef;
 }
 .sidebar-bottom {
   margin-top: auto;
@@ -1347,7 +1552,8 @@ button {
   gap: 11px;
 }
 .tool-button,
-.send-button {
+.send-button,
+.stop-button {
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -1429,6 +1635,20 @@ button {
     background 0.18s,
     transform 0.18s;
 }
+.stop-button {
+  width: 29px;
+  height: 29px;
+  color: #fff;
+  background: #e47777;
+  border-radius: 9px;
+  transition:
+    background 0.18s,
+    transform 0.18s;
+}
+.stop-button:hover {
+  transform: translateY(-1px);
+  background: #d96565;
+}
 .send-button:disabled {
   cursor: default;
 }
@@ -1449,6 +1669,11 @@ button {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.5;
+}
+.stop-button svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
 }
 .disclaimer {
   margin: 10px 0 0;
