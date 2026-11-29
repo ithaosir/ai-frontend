@@ -19,15 +19,17 @@
       </div>
     </section>
 
-    <div v-if="loading" class="state">
-      <van-loading size="26" vertical>AI 正在为你规划行程…</van-loading>
-      <div class="skeleton">
-        <div v-for="n in 3" :key="n" class="skeleton-card">
-          <span class="skeleton-bar w40"></span>
-          <span class="skeleton-bar"></span>
-          <span class="skeleton-bar w80"></span>
-        </div>
+    <div v-if="loading" class="state planning">
+      <div class="planning-orb">
+        <span class="planning-ring"></span>
+        <span class="planning-core">✳</span>
       </div>
+      <p class="planning-text">
+        正在为你规划{{ fordata.city }} {{ fordata.day }} 天行程<span class="planning-dots"
+          ><i>.</i><i>.</i><i>.</i></span
+        >
+      </p>
+      <p class="planning-hint">AI 正在整理景点、美食与住宿安排</p>
     </div>
 
     <div v-else-if="error" class="state">
@@ -87,9 +89,15 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { http } from '../utils/request'
+import { showToast } from 'vant'
+import { sendChatStream } from '../api/chat'
+import {
+  createPlanningRecordId,
+  findPlanningRecord,
+  savePlanningRecord,
+} from '../utils/planningHistory'
 
 const route = useRoute()
 const router = useRouter()
@@ -104,127 +112,8 @@ const loading = ref(true)
 const error = ref('')
 const days = ref([])
 const planText = ref('')
-
-/** /chat 接口联调前先用假数据，接口可用后改成 false 即可 */
-const USE_MOCK = true
-
-const MOCK_THEMES = [
-  '初见 · 经典打卡',
-  '文化深度漫游',
-  '自然与休闲',
-  '本地美食探索',
-  '城市周边一日游',
-  '购物与夜生活',
-]
-
-const MOCK_SPOTS = [
-  '老城历史街区',
-  '城市博物馆',
-  '中央公园',
-  '滨江步道',
-  '艺术创意园区',
-  '城市观景台',
-]
-
-const MOCK_FOODS = [
-  '本地特色小吃街',
-  '人气老字号餐厅',
-  '江景餐厅',
-  '夜市美食广场',
-  '街角咖啡与甜点',
-]
-
-const MOCK_STAYS = [
-  '市中心舒适酒店',
-  '老城区特色民宿',
-  '河景精品酒店',
-  '交通枢纽商务酒店',
-]
-
-const MOCK_FUNS = [
-  '夜游灯光秀',
-  'Livehouse 现场演出',
-  '手作体验工坊',
-  '滨江夜市漫步',
-  '温泉 SPA 放松',
-]
-
-function pickMock(list, index) {
-  return list[index % list.length]
-}
-
-function buildMockPlan(city, money, dayCount) {
-  const total = Math.min(Math.max(Number(dayCount) || 1, 1), 10)
-  const dailyBudget = Math.round((Number(money) || 0) / total) || 0
-
-  const days = Array.from({ length: total }, (_, index) => {
-    const day = index + 1
-    const items = []
-
-    if (day === 1) {
-      items.push({
-        time: '抵达',
-        type: 'traffic',
-        title: `抵达${city} · 入住酒店`,
-        desc: '建议选择地铁沿线的酒店，放下行李后开始行程。',
-      })
-    }
-
-    items.push(
-      {
-        time: '上午',
-        type: 'sight',
-        title: `${city}${pickMock(MOCK_SPOTS, index)}`,
-        desc: '上午人流较少，建议提前 30 分钟到达，慢慢逛约 2 小时。',
-      },
-      {
-        time: '午餐',
-        type: 'meal',
-        title: pickMock(MOCK_FOODS, index),
-        desc: dailyBudget
-          ? `建议人均 ${Math.max(Math.round(dailyBudget * 0.15), 30)} 元左右。`
-          : '当地特色菜值得一试，避开 12 点高峰更从容。',
-      },
-      {
-        time: '下午',
-        type: 'sight',
-        title: `${city}${pickMock(MOCK_SPOTS, index + 3)}`,
-        desc: '午后安排轻松一些，拍照 + 咖啡歇脚，节奏不赶。',
-      },
-      {
-        time: '住宿',
-        type: 'stay',
-        title: pickMock(MOCK_STAYS, index),
-        desc: dailyBudget
-          ? `按每天约 ${dailyBudget} 元预算，可选中心地段的中档酒店。`
-          : '优先选择交通便利、评分 4.5 分以上的酒店。',
-      },
-      {
-        time: '晚上',
-        type: 'fun',
-        title: pickMock(MOCK_FUNS, index),
-        desc: '晚上安排娱乐活动，结束后步行回酒店即可。',
-      },
-    )
-
-    return {
-      day,
-      theme: `${city} ${pickMock(MOCK_THEMES, index)}`,
-      items,
-    }
-  })
-
-  return { days }
-}
-
-/** 模拟 /chat 请求：假数据 + 800ms 延迟，方便看到 loading 效果 */
-function mockChatRequest({ city, money, day }) {
-  return new Promise((resolve) => {
-    setTimeout(() => {
-      resolve(buildMockPlan(city, money, day))
-    }, 800)
-  })
-}
+const planningRecordId = ref('')
+let activeController = null
 
 const TYPE_META = {
   meal: { icon: 'shop-o', label: '餐饮' },
@@ -328,6 +217,10 @@ function toItem(value, fallbackLabel, fallbackType) {
       value.title ||
       value.name ||
       value.place ||
+      value.place_name ||
+      value.location ||
+      value.spot ||
+      value.attraction ||
       value.activity ||
       value.label ||
       ''
@@ -340,7 +233,13 @@ function toItem(value, fallbackLabel, fallbackType) {
       value.content ||
       value.text ||
       ''
-    const time = value.time || value.period || value.slot || fallbackLabel
+    const time =
+      value.time ||
+      value.period ||
+      value.slot ||
+      value.time_slot ||
+      value.when ||
+      fallbackLabel
     const type = pickType(value.type || value.category, fallbackType)
 
     if (!title && !desc) return null
@@ -355,26 +254,77 @@ function toItem(value, fallbackLabel, fallbackType) {
   return null
 }
 
-function normalizeDay(day, index) {
-  if (typeof day === 'string') {
-    const item = toItem(day, '', 'other')
-    return { day: index + 1, theme: '', items: item ? [item] : [] }
-  }
+const ITEM_KEYS = [
+  'items',
+  'schedule',
+  'activities',
+  'plans',
+  'list',
+  'events',
+  'attractions',
+  'places',
+  '行程项目',
+  '行程',
+  '安排',
+  '活动',
+  '日程',
+]
 
-  if (!day || typeof day !== 'object') {
-    return { day: index + 1, theme: '', items: [] }
-  }
+const DAY_KEYS = [
+  'days',
+  'dayPlans',
+  'day_plans',
+  'dailyPlans',
+  'daily_plans',
+  'itinerary',
+  'itineraries',
+  'dailyItinerary',
+  'daily_itinerary',
+  'plan',
+  'travelPlan',
+  'travel_plan',
+  'schedule',
+  '行程',
+  '行程安排',
+  '日程',
+  '日程安排',
+  '安排',
+  '计划',
+  '路线',
+  '每日行程',
+  '每日安排',
+  '每日计划',
+  '攻略',
+]
 
+function parseDayNo(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const match = value.match(/\d+/)
+    if (match) return Number(match[0])
+  }
+  return null
+}
+
+function isDayKey(key) {
+  return /^(day\s*\d+|d\d+|第?\s*\d+\s*天?)$/i.test(String(key).trim())
+}
+
+function isDayLike(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const keys = Object.keys(value)
+  if (keys.some((key) => SLOT_META[key])) return true
+  if (keys.some((key) => ITEM_KEYS.includes(key))) return true
+  return ['day', 'dayNo', 'day_no', 'index', 'theme', 'title', 'name'].some(
+    (key) => key in value,
+  )
+}
+
+function collectItems(day) {
   const items = []
-  const list = Array.isArray(day.items)
-    ? day.items
-    : Array.isArray(day.schedule)
-      ? day.schedule
-      : Array.isArray(day.activities)
-        ? day.activities
-        : Array.isArray(day.plans)
-          ? day.plans
-          : null
+  const list = ITEM_KEYS.map((key) => day[key]).find((value) =>
+    Array.isArray(value),
+  )
 
   if (list) {
     list.forEach((entry) => {
@@ -385,55 +335,216 @@ function normalizeDay(day, index) {
       )
       if (item) items.push(item)
     })
-  } else {
-    Object.keys(day).forEach((key) => {
-      const meta = SLOT_META[key]
-      if (!meta) return
-      const item = toItem(day[key], meta.label, meta.type)
-      if (item) items.push(item)
-    })
+    return items
   }
 
-  const dayNo = Number(day.day ?? day.index ?? day.dayNo) || index + 1
-  const theme = day.theme || day.title || day.name || day.subtitle || ''
-  return { day: dayNo, theme, items }
+  const slotSource = ITEM_KEYS.map((key) => day[key]).find(
+    (value) =>
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      Object.keys(value).some((slot) => SLOT_META[slot]),
+  )
+
+  Object.entries(slotSource || day).forEach(([key, value]) => {
+    const meta = SLOT_META[key]
+    if (!meta) return
+    const item = toItem(value, meta.label, meta.type)
+    if (item) items.push(item)
+  })
+
+  return items
+}
+
+function normalizeDay(day, index) {
+  if (typeof day === 'string') {
+    const item = toItem(day, '', 'other')
+    return { day: index + 1, theme: '', items: item ? [item] : [] }
+  }
+
+  if (!day || typeof day !== 'object') {
+    return { day: index + 1, theme: '', items: [] }
+  }
+
+  const dayNo =
+    parseDayNo(day.day ?? day.index ?? day.dayNo ?? day.day_no) || index + 1
+  const theme =
+    day.theme || day.title || day.name || day.subtitle || day.summary || ''
+
+  return { day: dayNo, theme, items: collectItems(day) }
 }
 
 function normalizeDays(list) {
-  return list.map(normalizeDay).filter((day) => day.items.length)
+  return list
+    .filter((day) => day != null)
+    .map(normalizeDay)
+    .filter((day) => day.items.length)
 }
 
-function normalizePlan(raw) {
+function extractDays(raw, depth = 0) {
+  if (raw == null || depth > 6) return []
+
+  if (typeof raw === 'string') {
+    const parsed = extractJson(raw)
+    return parsed && typeof parsed === 'object'
+      ? extractDays(parsed, depth + 1)
+      : []
+  }
+
+  if (typeof raw !== 'object') return []
+
+  if (Array.isArray(raw)) return normalizeDays(raw)
+
+  for (const key of DAY_KEYS) {
+    if (key in raw) {
+      const days = extractDays(raw[key], depth + 1)
+      if (days.length) return days
+    }
+  }
+
+  const entries = Object.entries(raw).filter(([, value]) => isDayLike(value))
+  const keyedDays = entries.filter(([key]) => isDayKey(key))
+
+  if (keyedDays.length) {
+    return normalizeDays(
+      keyedDays.map(([key, value]) => ({
+        ...value,
+        day: value.day ?? value.index ?? key,
+      })),
+    )
+  }
+
+  if (entries.length > 1) {
+    return normalizeDays(
+      entries.map(([key, value], index) => ({
+        ...value,
+        day: value.day ?? value.index ?? index + 1,
+      })),
+    )
+  }
+
+  for (const [, value] of Object.entries(raw)) {
+    if (!value || (typeof value !== 'object' && typeof value !== 'string')) continue
+    const days = extractDays(value, depth + 1)
+    if (days.length) return days
+  }
+
+  if (isDayLike(raw)) {
+    const single = normalizeDay(raw, 0)
+    if (single.items.length) return [single]
+  }
+
+  return []
+}
+
+function normalizePlan(raw, depth = 0) {
+  if (depth > 6) return { days: [], text: '' }
   if (raw == null) return { days: [], text: '' }
-  if (typeof raw === 'string') return { days: [], text: raw.trim() }
-  if (Array.isArray(raw)) return { days: normalizeDays(raw), text: '' }
 
-  const source =
-    raw.days ||
-    raw.itinerary ||
-    raw.plan ||
-    raw.travelPlan ||
-    raw.travel_plan ||
-    raw.schedule
+  if (typeof raw === 'string') {
+    const text = raw.trim()
+    if (!text) return { days: [], text: '' }
 
-  if (Array.isArray(source)) {
-    return { days: normalizeDays(source), text: '' }
-  }
-  if (source && typeof source === 'object') {
-    return { days: normalizeDays(Object.values(source)), text: '' }
+    const parsed = extractJson(text)
+    if (parsed && typeof parsed === 'object') {
+      const nested = normalizePlan(parsed, depth + 1)
+      if (nested.days.length || nested.text) return nested
+      return { days: [], text: '' }
+    }
+
+    if (/^\s*[\[{]/.test(text)) return { days: [], text: '' }
+    return { days: [], text }
   }
 
-  if (raw.data && typeof raw.data === 'object' && raw.data !== raw) {
-    const nested = normalizePlan(raw.data)
+  const days = extractDays(raw)
+  if (days.length) return { days, text: '' }
+
+  const contentKeys = [
+    'content',
+    'text',
+    'answer',
+    'result',
+    'message',
+    'reply',
+    'guide',
+    'summary',
+    '行程',
+    '攻略',
+  ]
+  for (const key of contentKeys) {
+    const value = raw[key]
+    if (typeof value !== 'string' || !value.trim()) continue
+    const nested = normalizePlan(value, depth + 1)
     if (nested.days.length || nested.text) return nested
   }
 
-  const text = ['content', 'text', 'answer', 'result', 'message', 'reply', 'guide', 'summary']
-    .map((key) => raw[key])
-    .find((value) => typeof value === 'string' && value.trim())
-  if (text) return { days: [], text: text.trim() }
+  for (const value of Object.values(raw)) {
+    if (!value || (typeof value !== 'object' && typeof value !== 'string')) continue
+    const nested = normalizePlan(value, depth + 1)
+    if (nested.days.length || nested.text) return nested
+  }
 
-  return { days: [], text: JSON.stringify(raw, null, 2) }
+  return { days: [], text: '' }
+}
+
+function buildPlanPrompt() {
+  const { city, money, day } = fordata
+  return [
+    '你是一名资深旅行规划师，请根据下面的需求设计一份详细的旅行行程。',
+    `目的地：${city}`,
+    `天数：${day} 天`,
+    money ? `总预算：约 ${money} 元人民币` : '预算：不限',
+    '',
+    '输出要求：',
+    '1. 只输出一个 JSON 对象，不要输出解释文字，也不要使用 Markdown 代码块。',
+    '2. JSON 结构固定为：{"days":[{"day":1,"theme":"当天主题","items":[{"time":"上午","type":"sight","title":"景点或活动名称","desc":"一句话实用建议"}]}]}。',
+    '3. 每天安排 4-6 条行程，按时间顺序排列。',
+    '4. type 只能取 meal（餐饮）、stay（住宿）、fun（娱乐）、sight（景点）、traffic（交通）之一。',
+    '5. 结合预算合理分配餐饮、住宿、门票和交通，尽量给出具体地点名称。',
+    '6. 所有文本使用简体中文。',
+  ].join('\n')
+}
+
+function extractJson(text) {
+  const cleaned = text.replace(/```(?:json)?/gi, '').trim()
+  try {
+    return JSON.parse(cleaned)
+  } catch {
+    // Fall through to brace matching when the model adds extra text.
+  }
+
+  const start = cleaned.indexOf('{')
+  if (start < 0) return null
+
+  let depth = 0
+  let inString = false
+  let escaped = false
+
+  for (let index = start; index < cleaned.length; index += 1) {
+    const char = cleaned[index]
+
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+
+    if (char === '"') inString = true
+    else if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) {
+        try {
+          return JSON.parse(cleaned.slice(start, index + 1))
+        } catch {
+          return null
+        }
+      }
+    }
+  }
+
+  return null
 }
 
 async function fetchPlan() {
@@ -443,37 +554,100 @@ async function fetchPlan() {
     return
   }
 
+  activeController?.abort()
+  const controller = new AbortController()
+  activeController = controller
+
   loading.value = true
   error.value = ''
   days.value = []
   planText.value = ''
 
   try {
-    const params = {
-      city: fordata.city,
-      money: fordata.money,
-      day: fordata.day,
-    }
-    const raw = USE_MOCK
-      ? await mockChatRequest(params)
-      : await http.post('/chat', params)
-    const plan = normalizePlan(raw)
+    await sendChatStream(
+      { message: buildPlanPrompt(), history: [] },
+      (token) => {
+        if (controller.signal.aborted) return
+        planText.value += token
+      },
+      controller.signal,
+    )
+
+    const raw = extractJson(planText.value)
+    const plan = normalizePlan(raw ?? planText.value)
     days.value = plan.days
     planText.value = plan.text
+
+    if (!plan.days.length && !plan.text) {
+      error.value = 'AI 返回的攻略无法解析，请重新生成'
+    } else {
+      const record = {
+        id: planningRecordId.value || createPlanningRecordId(),
+        city: fordata.city,
+        money: fordata.money,
+        day: fordata.day,
+        days: plan.days,
+        text: plan.text,
+        updatedAt: new Date().toISOString(),
+      }
+
+      try {
+        savePlanningRecord(record)
+        planningRecordId.value = record.id
+        router.replace({
+          query: { ...route.query, historyId: record.id },
+        })
+      } catch (saveError) {
+        console.error('保存历史规划失败', saveError)
+        showToast('行程已生成，但保存历史记录失败')
+      }
+    }
   } catch (err) {
+    if (controller.signal.aborted) return
     const message = err?.message || ''
-    error.value = /^请求失败/.test(message) ? '攻略生成失败，请稍后重试' : message || '攻略生成失败，请稍后重试'
+    error.value = /^请求失败/.test(message)
+      ? '攻略生成失败，请稍后重试'
+      : message || '攻略生成失败，请稍后重试'
   } finally {
+    if (activeController === controller) activeController = null
     loading.value = false
   }
 }
 
 onMounted(() => {
+  const historyId = String(route.query.historyId ?? '')
+  if (historyId) {
+    const savedRecord = findPlanningRecord(historyId)
+    if (savedRecord) {
+      const savedPlan = normalizePlan(savedRecord)
+      if (!savedPlan.days.length && !savedPlan.text) {
+        error.value = '这条历史规划的数据格式无法识别，请重新生成'
+        loading.value = false
+        return
+      }
+
+      planningRecordId.value = savedRecord.id
+      fordata.city = savedRecord.city
+      fordata.money = savedRecord.money
+      fordata.day = savedRecord.day
+      days.value = savedPlan.days
+      planText.value = savedPlan.text
+      loading.value = false
+      return
+    }
+
+    error.value = '这条历史规划不存在或已被移除'
+    loading.value = false
+    return
+  }
+
   fordata.city = String(route.query.city ?? '')
   fordata.money = String(route.query.money ?? '')
   fordata.day = String(route.query.day ?? '')
   fetchPlan()
 })
+
+onBeforeUnmount(() => activeController?.abort())
 </script>
 
 <style scoped>
@@ -550,46 +724,90 @@ onMounted(() => {
   color: #646566;
 }
 
-.skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: 100%;
-  margin-top: 24px;
+.planning {
+  padding-top: 64px;
 }
 
-.skeleton-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  background: #fff;
-  border-radius: 12px;
+.planning-orb {
+  position: relative;
+  display: grid;
+  width: 76px;
+  height: 76px;
+  margin-bottom: 22px;
+  place-items: center;
 }
 
-.skeleton-bar {
-  display: block;
-  height: 12px;
-  background: linear-gradient(90deg, #f2f3f5 25%, #e7e9ec 37%, #f2f3f5 63%);
-  background-size: 400% 100%;
-  border-radius: 6px;
-  animation: shimmer 1.4s ease infinite;
+.planning-ring {
+  position: absolute;
+  inset: 0;
+  border: 2px solid rgba(25, 137, 250, 0.18);
+  border-top-color: #1989fa;
+  border-radius: 50%;
+  animation: planning-spin 1.1s linear infinite;
 }
 
-.w40 {
-  width: 40%;
+.planning-core {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  font-size: 24px;
+  color: #fff;
+  background: linear-gradient(140deg, #1989fa, #6bd3ff);
+  border-radius: 18px;
+  box-shadow: 0 8px 20px rgba(25, 137, 250, 0.28);
+  place-items: center;
+  animation: planning-pulse 1.8s ease-in-out infinite;
 }
 
-.w80 {
-  width: 80%;
+.planning-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #323233;
 }
 
-@keyframes shimmer {
-  0% {
-    background-position: 100% 0;
+.planning-dots i {
+  font-style: normal;
+  animation: planning-blink 1.2s infinite;
+}
+
+.planning-dots i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.planning-dots i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+.planning-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #969799;
+}
+
+@keyframes planning-spin {
+  to {
+    transform: rotate(360deg);
   }
+}
+
+@keyframes planning-pulse {
+  0%,
   100% {
-    background-position: 0 0;
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes planning-blink {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -757,4 +975,5 @@ onMounted(() => {
   word-break: break-word;
   white-space: pre-wrap;
 }
+
 </style>

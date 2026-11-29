@@ -60,7 +60,7 @@
           </div>
           <div class="quick-item" @click="router.push('/about')">
             <van-icon name="user-o" size="26" />
-            <span>我的</span>
+            <span>我的旅程</span>
           </div>
         </div>
       </div>
@@ -94,10 +94,9 @@
 </template>
 
 <script setup>
-import { reactive, ref, onMounted } from "vue";
+import { reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { showToast } from "vant";
-import { test, add } from "../api/test";
 
 const router = useRouter();
 
@@ -105,13 +104,6 @@ const formData = reactive({
   city: "",
   money: "",
   day: "",
-});
-onMounted(async () => {
-  const res = await add({
-    b: 110,
-    a: 123,
-  });
-  console.log(res);
 });
 const cities = [
   "北京",
@@ -129,6 +121,41 @@ const cities = [
   "长沙",
   "青岛",
   "昆明",
+  "天津",
+  "苏州",
+  "无锡",
+  "宁波",
+  "合肥",
+  "福州",
+  "泉州",
+  "济南",
+  "烟台",
+  "威海",
+  "郑州",
+  "洛阳",
+  "开封",
+  "太原",
+  "大同",
+  "沈阳",
+  "大连",
+  "长春",
+  "哈尔滨",
+  "呼和浩特",
+  "石家庄",
+  "秦皇岛",
+  "张家口",
+  "保定",
+  "南昌",
+  "景德镇",
+  "贵阳",
+  "遵义",
+  "丽江",
+  "大理",
+  "拉萨",
+  "珠海",
+  "汕头",
+  "桂林",
+  "北海",
 ];
 
 const cityOptions = cities.map((city) => ({ text: city, value: city }));

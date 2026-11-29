@@ -6,7 +6,6 @@ import { useUserStore } from '../stores/user'
 /** 后端约定的业务成功码 */
 const SUCCESS_CODE = 200
 const UNAUTHORIZED_CODE = 401
-const NOT_FOUND_CODE = 404
 
 /** 免登录接口白名单（按 url 前缀匹配），不会带上 token，也不会因 401 跳登录 */
 export const WHITE_LIST = ['/login', '/register', '/captcha', '/public']
@@ -45,10 +44,8 @@ function goLogin() {
     })
 }
 
-function goNotFound() {
-  if (router.currentRoute.value.path !== '/404') {
-    router.replace('/404')
-  }
+export function handleUnauthorized() {
+    goLogin()
 }
 
 function handleBusinessError(data, config) {
@@ -59,8 +56,6 @@ function handleBusinessError(data, config) {
     } else {
       goLogin()
     }
-  } else if (data.code === NOT_FOUND_CODE) {
-    goNotFound()
   } else {
     showToast(message)
   }
@@ -121,7 +116,7 @@ service.interceptors.response.use(
         showToast(message || '没有权限执行该操作')
         break
       case 404:
-        goNotFound()
+        showToast(message || '请求的接口不存在')
         break
       case 429:
         showToast('操作太频繁，请稍后再试')

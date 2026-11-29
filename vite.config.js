@@ -21,9 +21,7 @@ export default defineConfig(({ mode }) => {
         "/api": {
           target: env.PROXY_TARGET || "http://localhost:8000",
           changeOrigin: true,
-          // 后端接口自身带有 /api 前缀时保持默认；
-          // 若后端没有 /api 前缀，取消下面这行注释
-          // rewrite: (path) => path.replace(/^\/api/, ''),
+          rewrite: (path) => path.replace(/^\/api/, ""),
         },
       },
     },
